@@ -270,6 +270,10 @@ wifi:
   ssid: ${wifi_ssid}
   password: ${wifi_password}
   fast_connect: true
+# Remember the DHCP lease across deep sleep (kept in RTC memory, not flash) so a wake
+# can reuse its address instead of running a full DHCP exchange, shortening awake time.
+# Falls back to normal DHCP when there is no valid cached lease, e.g. after power loss.
+  lease_cache: true
 # Device waits for successful wifi connection (specifically, after initial boot and after waking from deep sleep) to update to a new random image
 # NOTE: on_connect fires on every IP acquisition, not just once per wake — including a
 # mid-session reconnect after a dropout (common on a weak-signal wall mount). The
