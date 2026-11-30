@@ -98,7 +98,7 @@ substitutions:
 ####################################################
 
 esphome:
-  min_version: 2026.7.0
+  min_version: 2026.11.0
   name: ${name}
   friendly_name: ${friendly_name}
   project:
@@ -207,15 +207,12 @@ esphome:
             gpio_set_direction(GPIO_NUM_19, GPIO_MODE_DISABLE);
             gpio_set_direction(GPIO_NUM_20, GPIO_MODE_DISABLE);
 
-            // RTC-capable pins (<=GPIO21): held via RTC domain
-            // NOTE: GPIO11/21 are also the it8951 display's enable_pin list (EPD_Drive_EN /
-            // ITE_VCC_EN). Driving them LOW + holding here right before deep sleep is safe
-            // and correct regardless of what state the display component itself left them
-            // in (its `sleep_when_done: false` model default leaves them HIGH after a
-            // refresh) — this unconditional cutoff is what actually matters for the
-            // deep-sleep power floor. See CLAUDE.md "Port notes" for the full reasoning.
-            gpio_set_direction(GPIO_NUM_11, GPIO_MODE_OUTPUT); gpio_set_level(GPIO_NUM_11, 0); gpio_hold_en(GPIO_NUM_11);
-            gpio_set_direction(GPIO_NUM_21, GPIO_MODE_OUTPUT); gpio_set_level(GPIO_NUM_21, 0); gpio_hold_en(GPIO_NUM_21);
+            // GPIO11/21 (EPD_Drive_EN / ITE_VCC_EN, the it8951 display's enable_pin list)
+            // are deliberately NOT touched here. Since ESPHome 2026.11.0 the it8951
+            // component holds both pins itself (hold_state) and drives them LOW in its own
+            // on_powerdown() hook, which runs after this handler and after the display has
+            // finished any refresh still in progress. Cutting them here would power the
+            // panel down mid-refresh. See CLAUDE.md "Port notes" #4 and #6.
 
             // Non-RTC pins (>GPIO21): require gpio_deep_sleep_hold_en()
             // GPIO16 (USER_LED) excluded — latching it LOW drives LED on via Q4 transistor
@@ -232,9 +229,25 @@ esphome:
             rtc_gpio_pullup_en(GPIO_NUM_3);
             rtc_gpio_pulldown_dis(GPIO_NUM_3);
 
+            // IO21/IO11 are expected to still read 1 here: the display drops them later.
             ESP_LOGI("power", "AFTER  - IO21:%d IO11:%d IO38:%d IO39:%d IO48:%d",
               gpio_get_level(GPIO_NUM_21), gpio_get_level(GPIO_NUM_11), gpio_get_level(GPIO_NUM_38),
               gpio_get_level(GPIO_NUM_39), gpio_get_level(GPIO_NUM_48));
+
+## TEMPORARY: pulls the it8951 component from ESPHome PR #23555, which makes the display
+## finish its refresh before deep sleep cuts panel power (otherwise the image can come
+## out gray or faded). Remove this block once the PR is in a released ESPHome version.
+## Pinned to one reviewed commit of the PR rather than the live PR branch, so later
+## pushes to that branch are not built in unseen. To pick up a newer PR revision,
+## change `ref` to its commit SHA. Needs the ESPHome dev build until 2026.11.2 or later:
+## this code uses helpers that are not in 2026.11.1.
+external_components:
+  - source:
+      type: git
+      url: https://github.com/clydebarrow/esphome
+      ref: 0e6b4286fc2bbd2270077d92b543f98d919e7554
+    components: [it8951]
+    refresh: never
 
 # Enable logging
 # GPIO19/20 are the ESP32-S3's native USB D-/D+ pins, but on this board they're
