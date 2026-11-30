@@ -10,9 +10,9 @@ The refresh schedule — how often to wake and during which hours — and the im
 
 ### Installation
 
-`image_history.h` in this repo must be placed in the **same directory** as the device's YAML file (`config.yaml` here) before you compile or flash. If you are using the **ESPHome dashboard** (Home Assistant app or standalone), copy it into your ESPHome config directory. Full step-by-step instructions are in the comments at the top of [config.yaml](config.yaml). Unlike the custom-component version, there is no `components/` folder to copy — this configuration only uses stock ESPHome components.
+[config.yaml](config.yaml) is the only file you need: copy it into your ESPHome config directory (for example via the **ESPHome dashboard**, as a Home Assistant app or standalone). Full step-by-step instructions are in the comments at the top of the file. There is no `components/` folder or header file to copy — this configuration only uses stock ESPHome components.
 
-Requires **ESPHome 2026.7.0 or newer** (the first version containing the `it8951` display component).
+Requires **ESPHome 2026.11.0 or newer**.
 
 ## Image preparation
 
