@@ -118,9 +118,14 @@ esphome:
             gpio_hold_dis(GPIO_NUM_45);
             gpio_hold_dis(GPIO_NUM_48);
 # Enable battery voltage measurement and record boot time from RTC
+# The PCF8563 is read explicitly here: with update_interval: never nothing else ever
+# reads it, and the clock would otherwise come from the ESP32's own sleep timer, which
+# drifts by minutes per sleep. This makes the time right from boot, even without HA.
     - priority: 600
       then:
         - output.turn_on: bsp_battery_enable
+        - pcf8563.read_time:
+            id: rtc_time
         - component.update: last_boot_sensor
 # Override the it8951 display's temperature before its own setup() runs.
 # The it8951 component only ever sends SET_TEMP once, during its own internal async
@@ -178,8 +183,20 @@ esphome:
             int now_secs      = t.hour * 3600 + t.minute * 60 + t.second;
             int interval_secs = interval_h * 3600;
 
-            // Next clock-aligned boundary (always at least 1 full interval from now)
+            // Next clock-aligned boundary
             int next_secs = ((now_secs / interval_secs) + 1) * interval_secs;
+
+            // The ESP32's deep-sleep timer runs fast (measured here: 1-8 minutes early per
+            // sleep), so a scheduled wake lands shortly BEFORE its boundary. Without this
+            // guard the boundary just ahead is picked again and the frame refreshes twice,
+            // minutes apart. If the next boundary is closer than a quarter of the interval
+            // (at least 15 min, at most 60 min), treat it as the one this wake was for and
+            // skip to the following one. Side effect: a manual wake that close to a
+            // boundary also replaces that boundary's refresh.
+            int min_gap = interval_secs / 4;
+            if (min_gap < 900) min_gap = 900;
+            if (min_gap > 3600) min_gap = 3600;
+            if (next_secs - now_secs < min_gap) next_secs += interval_secs;
 
             // Advance past quiet hours (cap at 48 iterations)
             for (int i = 0; i < 48; i++) {
