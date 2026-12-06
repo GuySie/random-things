@@ -387,6 +387,11 @@ esp32:
 
 psram:
   mode: octal
+# EXPERIMENT: 80 MHz instead of ESPHome's 40 MHz default. The decoded image and the
+# display buffer both live in PSRAM, so faster PSRAM may shorten the download/decode and
+# draw steps. 80 MHz is a standard setting for this chip (ESP32-S3R8); 120 MHz is not.
+# Remove this line if images come out corrupted or the frame fails to boot.
+  speed: 80MHZ
 
 ## SPI bus for the IT8951 e-paper controller (shared with the unused SD card slot, CS=GPIO14).
 ## miso_pin is mandatory for the it8951 component — it reads DevInfo/VCOM/LUT-busy state
