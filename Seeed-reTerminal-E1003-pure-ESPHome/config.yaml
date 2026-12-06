@@ -51,7 +51,10 @@
 ##       boundaries (e.g. 1 = every hour at :00, 6 = at 00:00/06:00/12:00/18:00)
 ##     - "Active Hours Start" / "Active Hours End" — window during which refreshes are
 ##       allowed; wakeups outside this window are skipped to the next boundary inside.
-##       Set start to 0 and end to 23 to run continuously around the clock.
+##       Set start to 0 and end to 23 to run continuously around the clock. A window
+##       that runs past midnight works too (e.g. start 22, end 6). If no boundary falls
+##       inside the window (e.g. interval 24 with start 7), the frame wakes at the
+##       window's start hour instead.
 ##     - "Album Folder" — subfolder within your www folder where images are stored;
 ##       no trailing slash needed, leave empty if images are in the www folder directly.
 ##
@@ -183,26 +186,44 @@ esphome:
             int now_secs      = t.hour * 3600 + t.minute * 60 + t.second;
             int interval_secs = interval_h * 3600;
 
-            // Next clock-aligned boundary
-            int next_secs = ((now_secs / interval_secs) + 1) * interval_secs;
-
             // The ESP32's deep-sleep timer runs fast (measured here: 1-8 minutes early per
-            // sleep), so a scheduled wake lands shortly BEFORE its boundary. Without this
+            // sleep), so a scheduled wake lands shortly BEFORE its boundary. Without a
             // guard the boundary just ahead is picked again and the frame refreshes twice,
-            // minutes apart. If the next boundary is closer than a quarter of the interval
-            // (at least 15 min, at most 60 min), treat it as the one this wake was for and
-            // skip to the following one. Side effect: a manual wake that close to a
-            // boundary also replaces that boundary's refresh.
+            // minutes apart. A boundary closer than a quarter of the interval (at least
+            // 15 min, at most 60 min) is therefore treated as the one this wake was for and
+            // skipped. Side effect: a manual wake that close to a boundary also replaces
+            // that boundary's refresh.
             int min_gap = interval_secs / 4;
             if (min_gap < 900) min_gap = 900;
             if (min_gap > 3600) min_gap = 3600;
-            if (next_secs - now_secs < min_gap) next_secs += interval_secs;
 
-            // Advance past quiet hours (cap at 48 iterations)
-            for (int i = 0; i < 48; i++) {
-              int h = (next_secs / 3600) % 24;
-              if (h >= active_start && h <= active_end) break;
-              next_secs += interval_secs;
+            // Active window, inclusive of both hours. A window that runs past midnight
+            // (start later than end, e.g. 22 -> 6) is supported.
+            auto is_active = [&](int h) {
+              return (active_start <= active_end) ? (h >= active_start && h <= active_end)
+                                                  : (h >= active_start || h <= active_end);
+            };
+
+            // Boundaries are multiples of the interval counted from midnight, every day.
+            // Take the earliest one that is far enough away and inside the active window,
+            // looking at today and the two days after (day 2 is only needed when the single
+            // usable boundary is the midnight just ahead and the guard skips it).
+            int next_secs = -1;
+            for (int day = 0; day < 3 && next_secs < 0; day++) {
+              for (int b = 0; b < 86400; b += interval_secs) {
+                int cand = day * 86400 + b;
+                if (cand - now_secs < min_gap) continue;
+                if (!is_active(b / 3600)) continue;
+                next_secs = cand;
+                break;
+              }
+            }
+
+            // No boundary is ever inside the window (e.g. a 24 h interval, whose only
+            // boundary is midnight, with a 07-23 window): wake at the window's start instead.
+            if (next_secs < 0) {
+              next_secs = active_start * 3600;
+              if (next_secs - now_secs < min_gap) next_secs += 86400;
             }
 
             uint32_t sleep_ms = (uint32_t)(next_secs - now_secs) * 1000UL;
