@@ -377,10 +377,10 @@ globals:
 ## Hardware configuration (ESP, buttons, sensors, buzzer, LED)
 esp32:
   board: esp32-s3-devkitc-1
-# EXPERIMENT: 240 MHz instead of 160. Decoding and drawing the image take about 15 s of
-# every wake and are limited by the processor, so a faster clock should shorten the wake;
-# it also draws more current while awake. Keep only if the two timings named in
-# CLAUDE.md ("CPU speed experiment") drop clearly.
+# 240 MHz instead of the earlier 160: measured on this device, it cuts the time to draw
+# the image into the display buffer from about 4.4 s to about 3.0 s per wake. It does
+# not speed up the download (about 11 s either way) and it draws more current while
+# awake, so the effect on battery life is roughly neutral. See CLAUDE.md.
   cpu_frequency: 240MHZ
   framework:
     type: esp-idf
