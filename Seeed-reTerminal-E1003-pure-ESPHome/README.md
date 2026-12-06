@@ -12,7 +12,7 @@ The refresh schedule — how often to wake and during which hours — and the im
 
 [config.yaml](config.yaml) is the only file you need: copy it into your ESPHome config directory (for example via the **ESPHome dashboard**, as a Home Assistant app or standalone). Full step-by-step instructions are in the comments at the top of the file. There is no `components/` folder or header file to copy — this configuration only uses stock ESPHome components.
 
-Requires **ESPHome 2026.11.0 or newer**.
+Requires **ESPHome 2026.11.2 or newer**.
 
 ## Image preparation
 

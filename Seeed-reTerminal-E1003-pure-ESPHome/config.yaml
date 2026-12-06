@@ -97,7 +97,7 @@ substitutions:
 ####################################################
 
 esphome:
-  min_version: 2026.11.0
+  min_version: 2026.11.2
   name: ${name}
   friendly_name: ${friendly_name}
   project:
@@ -231,21 +231,6 @@ esphome:
             ESP_LOGI("power", "AFTER  - IO21:%d IO11:%d IO38:%d IO39:%d IO48:%d",
               gpio_get_level(GPIO_NUM_21), gpio_get_level(GPIO_NUM_11), gpio_get_level(GPIO_NUM_38),
               gpio_get_level(GPIO_NUM_39), gpio_get_level(GPIO_NUM_48));
-
-## TEMPORARY: pulls the it8951 component from ESPHome PR #23555, which makes the display
-## finish its refresh before deep sleep cuts panel power (otherwise the image can come
-## out gray or faded). Remove this block once the PR is in a released ESPHome version.
-## Pinned to one reviewed commit of the PR rather than the live PR branch, so later
-## pushes to that branch are not built in unseen. To pick up a newer PR revision,
-## change `ref` to its commit SHA. Needs the ESPHome dev build until 2026.11.2 or later:
-## this code uses helpers that are not in 2026.11.1.
-external_components:
-  - source:
-      type: git
-      url: https://github.com/clydebarrow/esphome
-      ref: 0e6b4286fc2bbd2270077d92b543f98d919e7554
-    components: [it8951]
-    refresh: never
 
 # Enable logging
 # GPIO19/20 are the ESP32-S3's native USB D-/D+ pins, but on this board they're
