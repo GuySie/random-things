@@ -384,6 +384,12 @@ esp32:
   cpu_frequency: 240MHZ
   framework:
     type: esp-idf
+# EXPERIMENT: 64 KB data cache instead of the 32 KB default. The cache holds copies of
+# recently used PSRAM contents inside the processor; a larger one means fewer slow
+# fetches from the PSRAM chip while the image is decoded and drawn. It takes 32 KB more
+# of the processor's internal RAM. Remove these two lines to go back to the default.
+    sdkconfig_options:
+      CONFIG_ESP32S3_DATA_CACHE_64KB: y
 
 psram:
   mode: octal
