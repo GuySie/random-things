@@ -168,68 +168,24 @@ esphome:
     - priority: 200
       then:
         - output.turn_off: bsp_battery_enable
-# Compute clock-aligned sleep duration from RTC just before entering deep sleep
+# Compute clock-aligned sleep duration from RTC just before entering deep sleep.
+# The schedule itself lives in the compute_next_refresh script (see script:), shared with
+# the awake-refresh check in interval:.
     - priority: 100
       then:
+        - script.execute: compute_next_refresh
         - lambda: |-
-            int interval_h   = (int)id(rtc_interval_hours).state;
-            int active_start = (int)id(rtc_hour_start).state;
-            int active_end   = (int)id(rtc_hour_end).state;
-
-            auto t = id(rtc_time).now();
-            if (!t.is_valid()) {
+            int in_s = id(next_refresh_in_s);
+            if (in_s < 0) {
+              int interval_h = (int)id(rtc_interval_hours).state;
               id(deep_sleep_1).set_sleep_duration((uint32_t)interval_h * 3600000UL);
               ESP_LOGW("rtc_sleep", "RTC not set, sleeping %d h", interval_h);
               return;
             }
-
-            int now_secs      = t.hour * 3600 + t.minute * 60 + t.second;
-            int interval_secs = interval_h * 3600;
-
-            // The ESP32's deep-sleep timer runs fast (measured here: 1-8 minutes early per
-            // sleep), so a scheduled wake lands shortly BEFORE its boundary. Without a
-            // guard the boundary just ahead is picked again and the frame refreshes twice,
-            // minutes apart. A boundary closer than a quarter of the interval (at least
-            // 15 min, at most 60 min) is therefore treated as the one this wake was for and
-            // skipped. Side effect: a manual wake that close to a boundary also replaces
-            // that boundary's refresh.
-            int min_gap = interval_secs / 4;
-            if (min_gap < 900) min_gap = 900;
-            if (min_gap > 3600) min_gap = 3600;
-
-            // Active window, inclusive of both hours. A window that runs past midnight
-            // (start later than end, e.g. 22 -> 6) is supported.
-            auto is_active = [&](int h) {
-              return (active_start <= active_end) ? (h >= active_start && h <= active_end)
-                                                  : (h >= active_start || h <= active_end);
-            };
-
-            // Boundaries are multiples of the interval counted from midnight, every day.
-            // Take the earliest one that is far enough away and inside the active window,
-            // looking at today and the two days after (day 2 is only needed when the single
-            // usable boundary is the midnight just ahead and the guard skips it).
-            int next_secs = -1;
-            for (int day = 0; day < 3 && next_secs < 0; day++) {
-              for (int b = 0; b < 86400; b += interval_secs) {
-                int cand = day * 86400 + b;
-                if (cand - now_secs < min_gap) continue;
-                if (!is_active(b / 3600)) continue;
-                next_secs = cand;
-                break;
-              }
-            }
-
-            // No boundary is ever inside the window (e.g. a 24 h interval, whose only
-            // boundary is midnight, with a 07-23 window): wake at the window's start instead.
-            if (next_secs < 0) {
-              next_secs = active_start * 3600;
-              if (next_secs - now_secs < min_gap) next_secs += 86400;
-            }
-
-            uint32_t sleep_ms = (uint32_t)(next_secs - now_secs) * 1000UL;
-            id(deep_sleep_1).set_sleep_duration(sleep_ms);
-            ESP_LOGI("rtc_sleep", "Next wake in %u s at hour %d",
-                     (next_secs - now_secs), (next_secs / 3600) % 24);
+            id(deep_sleep_1).set_sleep_duration((uint32_t)in_s * 1000UL);
+            auto t = id(rtc_time).now();
+            int wake_secs = t.hour * 3600 + t.minute * 60 + t.second + in_s;
+            ESP_LOGI("rtc_sleep", "Next wake in %d s at hour %d", in_s, (wake_secs / 3600) % 24);
 # Latch GPIO states before deep sleep to prevent SD card and touch controller from drawing power during deep sleep
     - priority: 50
       then:
@@ -404,6 +360,19 @@ globals:
     type: bool
     restore_value: false
     initial_value: "false"
+## Result of the compute_next_refresh script: seconds until the next scheduled refresh,
+## or -1 when the clock is not set.
+  - id: next_refresh_in_s
+    type: int
+    restore_value: false
+    initial_value: "-1"
+## While the frame stays awake (USB power, or deep sleep switched off in Home Assistant):
+## the time, as a Unix timestamp, at which the next scheduled refresh is due. 0 = not
+## worked out yet. Reset to 0 when a schedule setting changes so it is worked out again.
+  - id: awake_refresh_at
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
 
 ## Hardware configuration (ESP, buttons, sensors, buzzer, LED)
 esp32:
@@ -455,6 +424,66 @@ script:
             connected = (data & 0x80) != 0;
           }
           id(charger_connected).publish_state(connected);
+# Works out when the next scheduled refresh is due and stores the number of seconds
+# until then in next_refresh_in_s (-1 if the clock is not set). Used for the deep sleep
+# duration (on_shutdown) and for refreshing on schedule while the frame stays awake.
+  - id: compute_next_refresh
+    then:
+      - lambda: |-
+          int interval_h   = (int)id(rtc_interval_hours).state;
+          int active_start = (int)id(rtc_hour_start).state;
+          int active_end   = (int)id(rtc_hour_end).state;
+
+          auto t = id(rtc_time).now();
+          if (!t.is_valid()) {
+            id(next_refresh_in_s) = -1;
+            return;
+          }
+
+          int now_secs      = t.hour * 3600 + t.minute * 60 + t.second;
+          int interval_secs = interval_h * 3600;
+
+          // The ESP32's deep-sleep timer runs fast (measured here: 1-8 minutes early per
+          // sleep), so a scheduled wake lands shortly BEFORE its boundary. Without a
+          // guard the boundary just ahead is picked again and the frame refreshes twice,
+          // minutes apart. A boundary closer than a quarter of the interval (at least
+          // 15 min, at most 60 min) is therefore treated as the one this wake was for and
+          // skipped. Side effect: a manual wake that close to a boundary also replaces
+          // that boundary's refresh.
+          int min_gap = interval_secs / 4;
+          if (min_gap < 900) min_gap = 900;
+          if (min_gap > 3600) min_gap = 3600;
+
+          // Active window, inclusive of both hours. A window that runs past midnight
+          // (start later than end, e.g. 22 -> 6) is supported.
+          auto is_active = [&](int h) {
+            return (active_start <= active_end) ? (h >= active_start && h <= active_end)
+                                                : (h >= active_start || h <= active_end);
+          };
+
+          // Boundaries are multiples of the interval counted from midnight, every day.
+          // Take the earliest one that is far enough away and inside the active window,
+          // looking at today and the two days after (day 2 is only needed when the single
+          // usable boundary is the midnight just ahead and the guard skips it).
+          int next_secs = -1;
+          for (int day = 0; day < 3 && next_secs < 0; day++) {
+            for (int b = 0; b < 86400; b += interval_secs) {
+              int cand = day * 86400 + b;
+              if (cand - now_secs < min_gap) continue;
+              if (!is_active(b / 3600)) continue;
+              next_secs = cand;
+              break;
+            }
+          }
+
+          // No boundary is ever inside the window (e.g. a 24 h interval, whose only
+          // boundary is midnight, with a 07-23 window): wake at the window's start instead.
+          if (next_secs < 0) {
+            next_secs = active_start * 3600;
+            if (next_secs - now_secs < min_gap) next_secs += 86400;
+          }
+
+          id(next_refresh_in_s) = next_secs - now_secs;
 # Builds the current image URL and starts (or restarts) its download. Shared between
 # image_counter's on_value (new image selected) and online_image's on_error (retry of
 # the same image) so the URL-building logic only lives in one place.
@@ -473,6 +502,32 @@ interval:
   - interval: 15s
     then:
       - script.execute: check_charger
+# Refresh on the normal schedule while the frame stays awake. A sleeping frame gets its
+# refresh from waking up; a frame that never sleeps (USB power, or deep sleep switched
+# off in Home Assistant) would otherwise show the same image until someone presses a
+# button. On battery with deep sleep allowed this never fires: the frame is asleep again
+# long before the next boundary.
+  - interval: 30s
+    then:
+      - lambda: |-
+          auto t = id(rtc_time).now();
+          if (!t.is_valid()) return;
+          uint32_t now_ts = (uint32_t)t.timestamp;
+
+          if (id(awake_refresh_at) == 0) {
+            // First check this wake, or a schedule setting changed: note when the next
+            // refresh is due. The same minimum gap as for sleeping applies, so a wake that
+            // lands just before a boundary does not refresh a second time at that boundary.
+            id(compute_next_refresh).execute();
+            if (id(next_refresh_in_s) >= 0) id(awake_refresh_at) = now_ts + id(next_refresh_in_s);
+            return;
+          }
+          if (now_ts < id(awake_refresh_at)) return;
+
+          id(compute_next_refresh).execute();
+          id(awake_refresh_at) = (id(next_refresh_in_s) >= 0) ? now_ts + id(next_refresh_in_s) : 0;
+          ESP_LOGI("awake_refresh", "Scheduled refresh while awake");
+          id(random_image).press();
 
 binary_sensor:
 # Left white button (back)
@@ -790,6 +845,8 @@ number:
     initial_value: 1
     optimistic: true
     mode: box
+    on_value:
+      - lambda: 'id(awake_refresh_at) = 0;'
   - platform: template
     name: "Active Hours Start"
     id: rtc_hour_start
@@ -803,6 +860,8 @@ number:
     initial_value: 7
     optimistic: true
     mode: box
+    on_value:
+      - lambda: 'id(awake_refresh_at) = 0;'
   - platform: template
     name: "Active Hours End"
     id: rtc_hour_end
@@ -816,6 +875,8 @@ number:
     initial_value: 23
     optimistic: true
     mode: box
+    on_value:
+      - lambda: 'id(awake_refresh_at) = 0;'
 
 
 ## Online image configuration

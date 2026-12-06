@@ -6,7 +6,7 @@ This is the **pure ESPHome** version: it uses ESPHome's official `it8951` displa
 
 The display wakes from deep sleep on a configurable schedule, loads a random image from a configurable folder in your Home Assistant local www folder, displays it, and immediately returns to deep sleep. By default, recent images are tracked across sleep cycles so the same image is not shown again until roughly half the collection has cycled through — this can be toggled off from Home Assistant to pick images with no restriction. The white buttons on the device step through images sequentially while awake; the green button wakes the display early and loads a random image once wifi connects.
 
-The refresh schedule — how often to wake and during which hours — and the image folder are all configured directly from Home Assistant without reflashing.
+The refresh schedule — how often to wake and during which hours — and the image folder are all configured directly from Home Assistant without reflashing. While a USB charger is connected, or deep sleep is switched off in Home Assistant, the display stays awake and changes images on the same schedule.
 
 ### Installation
 
