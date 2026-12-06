@@ -227,9 +227,12 @@ esphome:
             rtc_gpio_pullup_en(GPIO_NUM_3);
             rtc_gpio_pulldown_dis(GPIO_NUM_3);
 
-            // NOTE: on this ESP-IDF build these readbacks are not informative. Every pin here
-            // is output-only (input path disabled), so gpio_get_level() returns 0 whatever the
-            // pad is really doing — confirmed by a real log showing all zeros in BEFORE too.
+            // NOTE: this AFTER line always prints 0 on this ESP-IDF build: the pins above were
+            // just switched to output-only, and gpio_get_level() reads 0 for a pin whose input
+            // path is off. Only the BEFORE line carries information, and only for pins nothing
+            // has configured as an output yet (IO38/39/48) — IO39/IO48 reading 1 there after a
+            // wake from deep sleep is the floating-high leak this handler exists to stop.
+            // IO21/IO11/IO16/IO45 are driven as outputs by ESPHome and always read 0.
             ESP_LOGI("power", "AFTER  - IO21:%d IO11:%d IO38:%d IO39:%d IO48:%d",
               gpio_get_level(GPIO_NUM_21), gpio_get_level(GPIO_NUM_11), gpio_get_level(GPIO_NUM_38),
               gpio_get_level(GPIO_NUM_39), gpio_get_level(GPIO_NUM_48));
