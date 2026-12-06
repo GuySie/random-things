@@ -463,11 +463,10 @@ script:
       - online_image.set_url:
           id: onlineimage
           url: !lambda |-
-            char urlstring[254];
             std::string folder = id(album_folder_text).state;
             if (!folder.empty() && folder.back() != '/') folder += '/';
-            sprintf(urlstring, "${ha_www_url}%s%d.png", folder.c_str(), (int)id(image_counter).state);
-            return (urlstring);
+            return std::string("${ha_www_url}") + folder +
+                   std::to_string((int)id(image_counter).state) + ".png";
 
 # Re-check while awake so unplugging is noticed without waiting for the next scheduled wake
 interval:
@@ -808,7 +807,9 @@ number:
 ## Online image configuration
 image:
   - platform: online_image
-    url: https://placehold.co/10x10/white/white/png
+# Placeholder only: the real URL is set by the refresh_image_url script before any
+# download starts. Kept on the local Home Assistant so nothing here points at the internet.
+    url: ${ha_www_url}1.png
     id: onlineimage
     type: GRAYSCALE
     format: png
