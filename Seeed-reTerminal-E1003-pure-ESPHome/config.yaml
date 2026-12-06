@@ -758,8 +758,22 @@ number:
 # A new image is being requested — reset the retry counter (see globals: above) so
 # online_image's on_error gets a fresh retry attempt for this image, then start the
 # download via the shared refresh_image_url script (see script: above).
+# Only when wifi is up: this trigger also fires at boot, when the saved value is
+# restored before wifi has connected, and a download started then can only fail (and
+# its retry then collides with the real download). wifi.on_connect picks the image for
+# this wake and lands here again once the network is ready. Cost: an image change
+# requested during a wifi dropout (white buttons) is dropped, with no retry.
               - lambda: 'id(download_retry_count) = 0;'
-              - script.execute: refresh_image_url
+              - if:
+                  condition:
+                    wifi.connected:
+                  then:
+                    - script.execute: refresh_image_url
+                  else:
+                    - logger.log:
+                        level: DEBUG
+                        format: "Wifi not connected, not downloading image %d"
+                        args: ["(int)id(image_counter).state"]
 
 
 # Deep sleep schedule configuration
