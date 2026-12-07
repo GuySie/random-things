@@ -14,8 +14,8 @@
 ## HOW TO USE
 ##
 ## PREPARATION
-## 01. Set substitutions. Replace api_key, ota_password, and ap_password with real
-##     values — don't leave the FILL_IN_* placeholders.
+## 01. Set substitutions. Replace api_key and ap_password with real values — don't
+##     leave the FILL_IN_* placeholders. The api_key also protects over-the-air updates.
 ## 02. Set substitution rotation to 0 for landscape mode, or 270 for portrait mode.
 ## 03. Create a helper boolean in Home Assistant to control whether this frame goes into
 ##     deep sleep. The default entity name is input_boolean.reterminal_deep_sleep — if
@@ -85,7 +85,6 @@ substitutions:
   project_name: "Guy Sie.reTerminal E1003 Art Display"
   project_version: "1.0.0"
   api_key: "FILL_IN_API_KEY"
-  ota_password: "FILL_IN_OTA_PASSWORD"
   ap_password: "FILL_IN_AP_PASSWORD"
   rotation: 0
   ha_deep_sleep: "input_boolean.reterminal_deep_sleep"
@@ -244,9 +243,15 @@ api:
   encryption:
     key: ${api_key}
 
+# Over-the-air updates are encrypted with the api encryption key above (a bare
+# "encryption:" inherits it), replacing the separate OTA password. To move a frame that
+# still runs the password version, just install this over the air once: firmware built
+# with ESPHome 2026.9.0 or newer and an api key already offers encrypted updates. Older
+# firmware needs "allow_plaintext_upload: true" under encryption: for that one install.
+# The fallback hotspot's upload page (captive_portal) is not covered by this.
 ota:
   - platform: esphome
-    password: ${ota_password}
+    encryption:
 
 wifi:
   ssid: ${wifi_ssid}
