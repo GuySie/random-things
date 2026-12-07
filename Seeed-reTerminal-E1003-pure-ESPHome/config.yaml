@@ -378,12 +378,13 @@ globals:
     type: int
     restore_value: false
     initial_value: "0"
-## True while the display should draw a blank white page instead of the image: the
-## first of the two passes of every refresh (see on_download_finished and display:).
-  - id: display_clear_pass
-    type: bool
+## What the display draws on its next pass: 0 = the image, 1 = a blank white page,
+## 2 = a blank black page. Every refresh runs black, white, image (see
+## on_download_finished and display:).
+  - id: display_page
+    type: int
     restore_value: false
-    initial_value: "false"
+    initial_value: "0"
 ## Result of the compute_next_refresh script: seconds until the next scheduled refresh,
 ## or -1 when the clock is not set.
   - id: next_refresh_in_s
@@ -811,13 +812,12 @@ light:
 ## mirror_x defaults for this exact board — see CLAUDE.md "Port notes" for how these
 ## were verified against this board's schematic/CLAUDE.md hardware facts.
 ## full_update_every: 1 forces every single refresh to be a full-panel GC16 pass.
-## Every image change is done in two such passes to prevent ghosting (faint remains of
-## the previous image, seen on the real device with a single pass): first a blank white
-## page, then the image. The component cannot do a separate INIT (clear) pass here,
-## because with full_update_every: 1 it turns every requested mode into GC16; instead
-## the lambda below draws white while display_clear_pass is set. The two it8951.update
-## calls in on_download_finished are made back to back: the second one is held by the
-## component until the first has been sent, and the lambda runs again when it starts.
+## Every image change is done in three such passes to prevent ghosting (faint remains
+## of the previous image, seen on the real device with a single pass): a black page, a
+## white page, then the image. This imitates the controller's own INIT (clear) mode,
+## which flashes the panel between black and white and ends on white. INIT itself cannot
+## be requested here: with full_update_every: 1 the component turns every requested mode
+## into GC16. The lambda below draws the page chosen by the display_page global.
 ## See CLAUDE.md "Port notes" #2.
 display:
   - platform: it8951
@@ -827,7 +827,11 @@ display:
     full_update_every: 1
     rotation: ${rotation}
     lambda: |-
-      if (id(display_clear_pass)) {
+      if (id(display_page) == 2) {
+        it.fill(Color::BLACK);
+        return;
+      }
+      if (id(display_page) == 1) {
         it.fill(Color::WHITE);
         return;
       }
@@ -969,17 +973,29 @@ image:
             - delay: 100ms
             - script.execute: refresh_image_url
           else:
-# Two passes: a blank white page, then the image (see the display: comment). Wait first
-# for any refresh still running from a previous image, so both passes really happen.
+# Three passes: black page, white page, image (see the display: comment). Wait first
+# for any refresh still running from a previous image, so every pass really happens.
             - wait_until:
                 condition:
                   lambda: 'return id(epaper_display).is_idle();'
                 timeout: 15s
-            - lambda: 'id(display_clear_pass) = true;'
+            - lambda: 'id(display_page) = 2;'
             - it8951.update:
                 id: epaper_display
                 mode: GC16
-            - lambda: 'id(display_clear_pass) = false;'
+# The component holds only one waiting update, so the black page must have been sent
+# before the next two are requested.
+            - wait_until:
+                condition:
+                  lambda: 'return id(epaper_display).is_idle();'
+                timeout: 10s
+            - lambda: 'id(display_page) = 1;'
+            - it8951.update:
+                id: epaper_display
+                mode: GC16
+# Requested straight away: it waits inside the component until the white page has been
+# sent, and the lambda runs again when it starts, by then with display_page back at 0.
+            - lambda: 'id(display_page) = 0;'
             - it8951.update:
                 id: epaper_display
                 mode: GC16
@@ -989,8 +1005,8 @@ image:
                 if (id(img_hist_count) < 50) id(img_hist_count)++;
                 ESP_LOGI("img_history", "Added image %d to history (count=%d)",
                          (int)id(image_counter).state, (int)id(img_hist_count));
-# Let the display send both passes before going to sleep: shutdown only gives it 5 s,
-# which is not enough for the second pass (drawing the image alone takes about 3 s).
+# Let the display send every pass before going to sleep: shutdown only gives it 5 s,
+# which is not enough for the last pass (drawing the image alone takes about 3 s).
             - wait_until:
                 condition:
                   lambda: 'return id(epaper_display).is_idle();'
