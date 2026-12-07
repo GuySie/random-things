@@ -384,7 +384,7 @@ esp32:
   cpu_frequency: 240MHZ
   framework:
     type: esp-idf
-# EXPERIMENT: 64 KB data cache instead of the 32 KB default. The cache holds copies of
+# 64 KB data cache instead of the 32 KB default (measured: see CLAUDE.md). The cache holds copies of
 # recently used PSRAM contents inside the processor; a larger one means fewer slow
 # fetches from the PSRAM chip while the image is decoded and drawn. It takes 32 KB more
 # of the processor's internal RAM. Remove these two lines to go back to the default.
@@ -393,7 +393,7 @@ esp32:
 
 psram:
   mode: octal
-# EXPERIMENT: 80 MHz instead of ESPHome's 40 MHz default. The decoded image and the
+# 80 MHz instead of ESPHome's 40 MHz default (measured: see CLAUDE.md). The decoded image and the
 # display buffer both live in PSRAM, so faster PSRAM may shorten the download/decode and
 # draw steps. 80 MHz is a standard setting for this chip (ESP32-S3R8); 120 MHz is not.
 # Remove this line if images come out corrupted or the frame fails to boot.
