@@ -956,7 +956,7 @@ image:
     format: png
 # Display component is always updated here once online_image has finished downloading.
 # it8951.update (rather than component.update) is used so we control the refresh mode
-# explicitly — see the display: block comment above for the two-pass refresh.
+# explicitly — see the display: block comment above for the three-pass refresh.
     on_download_finished:
       - lambda: 'id(download_active) = false;'
 # The image was changed while this download was running: skip showing the one that just
