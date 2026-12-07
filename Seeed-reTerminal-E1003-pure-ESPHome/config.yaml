@@ -378,6 +378,12 @@ globals:
     type: int
     restore_value: false
     initial_value: "0"
+## True while the display should draw a blank white page instead of the image: the
+## first of the two passes of every refresh (see on_download_finished and display:).
+  - id: display_clear_pass
+    type: bool
+    restore_value: false
+    initial_value: "false"
 ## Result of the compute_next_refresh script: seconds until the next scheduled refresh,
 ## or -1 when the clock is not set.
   - id: next_refresh_in_s
@@ -804,12 +810,15 @@ light:
 ## model preset supplies the correct pins, vcom, vcom_register, force_temperature, and
 ## mirror_x defaults for this exact board — see CLAUDE.md "Port notes" for how these
 ## were verified against this board's schematic/CLAUDE.md hardware facts.
-## full_update_every: 1 forces every single refresh to be a full-panel, non-partial
-## GC16 pass — the closest equivalent achievable via this component's YAML actions to
-## the old custom driver's "always full, never partial" anti-ghosting design (a literal
-## two-pass INIT-then-GC16 sequence isn't achievable: the component coalesces back-to-
-## back it8951.update calls and a second call finds no dirty region to redraw). See
-## CLAUDE.md for the full reasoning.
+## full_update_every: 1 forces every single refresh to be a full-panel GC16 pass.
+## Every image change is done in two such passes to prevent ghosting (faint remains of
+## the previous image, seen on the real device with a single pass): first a blank white
+## page, then the image. The component cannot do a separate INIT (clear) pass here,
+## because with full_update_every: 1 it turns every requested mode into GC16; instead
+## the lambda below draws white while display_clear_pass is set. The two it8951.update
+## calls in on_download_finished are made back to back: the second one is held by the
+## component until the first has been sent, and the lambda runs again when it starts.
+## See CLAUDE.md "Port notes" #2.
 display:
   - platform: it8951
     id: epaper_display
@@ -818,6 +827,10 @@ display:
     full_update_every: 1
     rotation: ${rotation}
     lambda: |-
+      if (id(display_clear_pass)) {
+        it.fill(Color::WHITE);
+        return;
+      }
       it.image(0, 0, id(onlineimage));
 
 
@@ -939,8 +952,7 @@ image:
     format: png
 # Display component is always updated here once online_image has finished downloading.
 # it8951.update (rather than component.update) is used so we control the refresh mode
-# explicitly — see the display: block comment above for why mode: GC16 + full_update_every: 1
-# together are the chosen replacement for the old driver's INIT-then-GC16 double refresh.
+# explicitly — see the display: block comment above for the two-pass refresh.
     on_download_finished:
       - lambda: 'id(download_active) = false;'
 # The image was changed while this download was running: skip showing the one that just
@@ -957,6 +969,17 @@ image:
             - delay: 100ms
             - script.execute: refresh_image_url
           else:
+# Two passes: a blank white page, then the image (see the display: comment). Wait first
+# for any refresh still running from a previous image, so both passes really happen.
+            - wait_until:
+                condition:
+                  lambda: 'return id(epaper_display).is_idle();'
+                timeout: 15s
+            - lambda: 'id(display_clear_pass) = true;'
+            - it8951.update:
+                id: epaper_display
+                mode: GC16
+            - lambda: 'id(display_clear_pass) = false;'
             - it8951.update:
                 id: epaper_display
                 mode: GC16
@@ -966,6 +989,12 @@ image:
                 if (id(img_hist_count) < 50) id(img_hist_count)++;
                 ESP_LOGI("img_history", "Added image %d to history (count=%d)",
                          (int)id(image_counter).state, (int)id(img_hist_count));
+# Let the display send both passes before going to sleep: shutdown only gives it 5 s,
+# which is not enough for the second pass (drawing the image alone takes about 3 s).
+            - wait_until:
+                condition:
+                  lambda: 'return id(epaper_display).is_idle();'
+                timeout: 20s
             - if:
                 condition:
                   lambda: 'return id(allow_deepsleep).state && !id(charger_connected).state;'
