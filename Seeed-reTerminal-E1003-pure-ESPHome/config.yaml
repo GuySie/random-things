@@ -452,6 +452,14 @@ script:
             connected = (data & 0x80) != 0;
           }
           id(charger_connected).publish_state(connected);
+          // Apply the result to deep sleep here, on every check, instead of relying on the
+          // sensor's on_press/on_release: those do not fire for the first state after
+          // boot, so a frame that woke up already plugged in was never held awake.
+          if (connected) {
+            id(deep_sleep_1).prevent_deep_sleep();
+          } else if (id(allow_deepsleep).state) {
+            id(deep_sleep_1).allow_deep_sleep();
+          }
 # Works out when the next scheduled refresh is due and stores the number of seconds
 # until then in next_refresh_in_s (-1 if the clock is not set). Used for the deep sleep
 # duration (on_shutdown) and for refreshing on schedule while the frame stays awake.
@@ -670,17 +678,11 @@ binary_sensor:
     id: charger_connected
     device_class: plug
     icon: mdi:power-plug
-# Charger plugged in: hold off automatic (run_duration-triggered) deep sleep for as long as it stays connected.
-# Does not affect the explicit deep_sleep.enter calls in online_image's callbacks — those are gated separately.
-    on_press:
-      - deep_sleep.prevent: deep_sleep_1
-# Charger removed: resume normal sleep behavior, but only if HA hasn't separately disabled deep sleep.
-    on_release:
-      - if:
-          condition:
-            lambda: 'return id(allow_deepsleep).state;'
-          then:
-            - deep_sleep.allow: deep_sleep_1
+# Deep sleep is held off while a charger is connected, and allowed again when it is
+# removed (unless Home Assistant has disabled deep sleep). That is done in the
+# check_charger script, not with on_press/on_release here: see the comment there.
+# It does not affect the explicit deep_sleep.enter calls in online_image's callbacks —
+# those are gated separately.
 
 sensor:
 # Battery voltage and Battery level sensor configuration
@@ -1031,8 +1033,14 @@ switch:
     id: allow_deepsleep
     name: "HA Deep sleep"
     entity_id: ${ha_deep_sleep}
+# Home Assistant reports this state a moment after every boot, after the charger has
+# already been checked, so it must not lift the charger's hold on deep sleep.
     on_turn_on:
-      - deep_sleep.allow: deep_sleep_1
+      - if:
+          condition:
+            lambda: 'return !id(charger_connected).state;'
+          then:
+            - deep_sleep.allow: deep_sleep_1
       - switch.turn_on: allow_deepsleep_toggle
     on_turn_off:
       - deep_sleep.prevent: deep_sleep_1
