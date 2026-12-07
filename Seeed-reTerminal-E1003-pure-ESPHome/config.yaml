@@ -360,6 +360,19 @@ globals:
     type: bool
     restore_value: false
     initial_value: "false"
+## Tracks the download in progress, so that an image change requested while one is
+## running is not lost. online_image refuses to start a second download ("Image already
+## being updated"); without this the frame showed the first image while "Current Image"
+## and the history said the second. download_active is true from the start of a download
+## until it finishes or fails; downloading_image is the image number being fetched.
+  - id: download_active
+    type: bool
+    restore_value: false
+    initial_value: "false"
+  - id: downloading_image
+    type: int
+    restore_value: false
+    initial_value: "0"
 ## Result of the compute_next_refresh script: seconds until the next scheduled refresh,
 ## or -1 when the clock is not set.
   - id: next_refresh_in_s
@@ -502,15 +515,29 @@ script:
 # Builds the current image URL and starts (or restarts) its download. Shared between
 # image_counter's on_value (new image selected) and online_image's on_error (retry of
 # the same image) so the URL-building logic only lives in one place.
+# If a download is already running, nothing is started here: on_download_finished sees
+# that "Current Image" has moved on and calls this script again for the new image.
   - id: refresh_image_url
     then:
-      - online_image.set_url:
-          id: onlineimage
-          url: !lambda |-
-            std::string folder = id(album_folder_text).state;
-            if (!folder.empty() && folder.back() != '/') folder += '/';
-            return std::string("${ha_www_url}") + folder +
-                   std::to_string((int)id(image_counter).state) + ".png";
+      - if:
+          condition:
+            lambda: 'return id(download_active);'
+          then:
+            - logger.log:
+                level: DEBUG
+                format: "Download of image %d still running, image %d will follow"
+                args: ["id(downloading_image)", "(int)id(image_counter).state"]
+          else:
+            - lambda: |-
+                id(download_active) = true;
+                id(downloading_image) = (int)id(image_counter).state;
+            - online_image.set_url:
+                id: onlineimage
+                url: !lambda |-
+                  std::string folder = id(album_folder_text).state;
+                  if (!folder.empty() && folder.back() != '/') folder += '/';
+                  return std::string("${ha_www_url}") + folder +
+                         std::to_string(id(downloading_image)) + ".png";
 
 # Re-check while awake so unplugging is noticed without waiting for the next scheduled wake
 interval:
@@ -908,26 +935,42 @@ image:
 # explicitly — see the display: block comment above for why mode: GC16 + full_update_every: 1
 # together are the chosen replacement for the old driver's INIT-then-GC16 double refresh.
     on_download_finished:
-      - it8951.update:
-          id: epaper_display
-          mode: GC16
-      - lambda: |-
-          id(img_history)[id(img_hist_head)] = (uint16_t)id(image_counter).state;
-          id(img_hist_head) = (id(img_hist_head) + 1) % 50;
-          if (id(img_hist_count) < 50) id(img_hist_count)++;
-          ESP_LOGI("img_history", "Added image %d to history (count=%d)",
-                   (int)id(image_counter).state, (int)id(img_hist_count));
+      - lambda: 'id(download_active) = false;'
+# The image was changed while this download was running: skip showing the one that just
+# arrived and fetch the one that is wanted now.
       - if:
           condition:
-            lambda: 'return id(allow_deepsleep).state && !id(charger_connected).state;'
+            lambda: 'return (int)id(image_counter).state != id(downloading_image);'
           then:
-            - deep_sleep.enter: deep_sleep_1
+            - logger.log:
+                format: "Image changed during download (%d -> %d), fetching the new one"
+                args: ["id(downloading_image)", "(int)id(image_counter).state"]
+# The short delay is required: online_image closes the finished connection right after
+# this trigger returns, and would close a download started from inside it as well.
+            - delay: 100ms
+            - script.execute: refresh_image_url
+          else:
+            - it8951.update:
+                id: epaper_display
+                mode: GC16
+            - lambda: |-
+                id(img_history)[id(img_hist_head)] = (uint16_t)id(image_counter).state;
+                id(img_hist_head) = (id(img_hist_head) + 1) % 50;
+                if (id(img_hist_count) < 50) id(img_hist_count)++;
+                ESP_LOGI("img_history", "Added image %d to history (count=%d)",
+                         (int)id(image_counter).state, (int)id(img_hist_count));
+            - if:
+                condition:
+                  lambda: 'return id(allow_deepsleep).state && !id(charger_connected).state;'
+                then:
+                  - deep_sleep.enter: deep_sleep_1
 # Retry once before giving up — a single transient wifi/DNS/HA hiccup would otherwise
 # waste the whole wake cycle (no image update, straight back to sleep until the next
 # scheduled wake, possibly hours away). download_retry_count is reset to 0 whenever a
 # new image is requested (see number: "Current Image" on_value above), so this always
 # reflects attempts at the current image, not a running total for the awake session.
     on_error:
+      - lambda: 'id(download_active) = false;'
       - if:
           condition:
             lambda: 'return id(download_retry_count) < 1;'
